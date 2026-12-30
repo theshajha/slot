@@ -1,0 +1,122 @@
+# Slot
+
+**Running several coding agents on one Mac? Slot makes their browsers, tests and builds take turns, so your Mac stays usable.**
+
+| For you | Skip it |
+|---|---|
+| Two or more agents work on your Mac at once | You run one agent at a time |
+| They open browsers, run tests or build | Your agents run in the cloud |
+| Your Mac slows down when they do | You have memory to spare |
+
+![How Slot works: green starts now, yellow edits first, red waits. Jobs share 4 GB on a 24 GB Mac and only an emergency closes one.](docs/how-slot-works.svg)
+
+## The problem
+
+Agents can't see each other. Each one opens its own browser and starts its own tests. Four agents testing one game took Chrome to 12.8 GB on my 24 GB Mac.
+
+## What Slot does
+
+1. **A job that fits starts right away.** All jobs share one memory limit, a sixth of your Mac's memory (4 GB on a 24 GB Mac).
+2. **A job that doesn't fit waits.** After a minute it may start anyway, as long as the total stays under 1.5 times the limit.
+3. **Slot closes a job only in an emergency:** the total passes twice the limit, or it's over the limit and macOS says memory is critical. The largest job goes. The rest keep running.
+4. **The agent sees a light before it starts.** On yellow, it hears how long the wait would be, so it can edit files while the job waits in the background.
+5. **The agent is told when a job was closed.** It hears that Slot closed the job, why, and that its code did not fail. The exit code is 75, so it never looks like a failed test.
+
+If Slot itself breaks, your job runs without it. When the program that opened a Playwright browser is gone, Slot tidies the leftover browser away.
+
+## Set it up
+
+You need a Mac with Apple's command line tools (`xcode-select --install`). There is nothing else to install.
+
+```bash
+git clone https://github.com/theshajha/slot ~/.slot
+```
+
+```bash
+mkdir -p ~/.local/bin && ln -s ~/.slot/slot.py ~/.local/bin/slot && ln -s ~/.slot/slot-chrome ~/.local/bin/slot-chrome
+```
+
+If your terminal can't find `slot`, add `~/.local/bin` to your PATH. To update later, run `git -C ~/.slot pull`.
+
+Put Slot in front of the Chromium browsers Playwright downloaded:
+
+```bash
+slot install
+```
+
+This renames each browser file and puts a small script in its place. It also adds a LaunchAgent that does the same for new versions. `slot uninstall` puts everything back.
+
+Start other heavy work through Slot:
+
+```bash
+slot run -- npm test
+```
+
+### Show Claude Code the light
+
+Add this to `~/.claude/settings.json`. Claude sees the light when it changes, and gets the real reason when Slot closes its browser. (Playwright only says "browser has been closed", which looks like a bug.)
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/slot hook" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash|Edit|Write|mcp__playwright__.*", "hooks": [{ "type": "command", "command": "~/.local/bin/slot hook" }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash|Edit|Write|mcp__playwright__.*", "hooks": [{ "type": "command", "command": "~/.local/bin/slot hook" }] }
+    ]
+  }
+}
+```
+
+It stays quiet in folders that never use Slot, and says nothing while the light is green.
+
+I gave the same small job to eight Claude runs while the Mac was busy: run a test, fix three typos. The four that saw the light had the typos fixed in 7 seconds or less. The four that didn't took 53 to 56, because they sat waiting for the test. The whole job took about as long either way.
+
+With any other agent, add this to its instructions: "Run `slot light` before a browser, test or build. If one stops for no clear reason, run `slot why`."
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `slot run -- CMD` | Runs a command when there is room |
+| `slot light` | Says green, yellow or red, and how long a new job would wait |
+| `slot status` | Shows what is running, what is waiting and how the last day went |
+| `slot why` | Shows what Slot closed here in the last hour, and what to do |
+| `slot install`, `slot uninstall` | Adds or removes Slot from Playwright's browsers |
+
+Set `SLOT_GB` to change the limit.
+
+## What it can't do
+
+- It works on macOS only.
+- It covers Chromium. Playwright's Firefox and WebKit start without it.
+- It sees only what starts through it. Your own Chrome and your editor don't count. For a tool that asks for a browser path, give it `~/.local/bin/slot-chrome`.
+- It checks memory about once a second. A job that grows by gigabytes in that second will pass the ceiling before Slot closes it.
+- The wait is a guess from how long each job took before. A job it has never seen counts as a minute.
+- If a browser finds no room for almost three minutes, or a command for 30, Slot gives up and tells the agent to try later.
+
+## Tests
+
+```bash
+/usr/bin/python3 -m unittest discover tests
+```
+
+```bash
+/usr/bin/python3 tests/stress.py --runaway
+```
+
+The stress test has six pretend agents run 30 jobs under a 1 GB limit, plus one job that grows to 3 GB. Only that one should be closed.
+
+## Private by design
+
+Slot sends nothing anywhere. It keeps a small log of what ran in `~/.local/state/slot`, which only you can read. The log leaves out command options and values, because those can hold passwords. Delete that folder any time.
+
+## Help out
+
+Bug reports and fixes are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+[MIT licence](LICENSE)

@@ -1,0 +1,15 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: /usr/bin/python3 -m unittest discover -v tests
+      - run: /usr/bin/python3 tests/stress.py --runaway

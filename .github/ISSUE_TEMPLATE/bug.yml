@@ -1,0 +1,30 @@
+name: Something went wrong
+description: A job was stuck, closed or broken by Slot
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: ran
+    attributes:
+      label: What did you run?
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: What do "slot status" and "slot why" print?
+      description: Remove private folder names first. Issues are public.
+      render: text
+  - type: input
+    id: mac
+    attributes:
+      label: Your Mac, its memory, and macOS version
+      placeholder: M4 Pro, 24 GB, macOS 27.3
+    validations:
+      required: true
