@@ -1,3 +1,1 @@
-#!/bin/sh
-# Your normal Google Chrome, started through slot. For tools that ask for a browser path.
-exec "$(dirname "$(readlink "$0" || echo "$0")")/slot.py" browser "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$@"
+slot.py
