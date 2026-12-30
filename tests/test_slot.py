@@ -356,7 +356,7 @@ class Real(unittest.TestCase):
 
         def go(name, *cmd, **env):
             return subprocess.run([str(bin / name), *cmd], env={**self.env, **env}, capture_output=True, text=True)
-        self.assertEqual(go("useslot", "--version").stdout, "slot %s\n" % slot.VERSION)
+        self.assertEqual(go("slot", "--version").stdout, "slot %s\n" % slot.VERSION)
         p = go("slot", "run", "--", "/bin/sh", "-c", "echo $SLOT_HELD; exit 7")
         self.assertEqual((p.stdout, p.returncode), ("1\n", 7))
         for tool, says in (("uname", "echo Linux"), ("xcode-select", "exit 2")):     # another system, or no command line tools

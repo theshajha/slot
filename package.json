@@ -1,6 +1,6 @@
 {
-  "name": "useslot",
-  "version": "0.4.0",
+  "name": "@theshajha/slot",
+  "version": "0.4.1",
   "description": "Run more coding agents without freezing your Mac. Slot makes their browsers, tests and builds take turns.",
   "license": "MIT",
   "author": "Shashank Jha (https://theshajha.com)",
@@ -22,7 +22,6 @@
     "cli"
   ],
   "bin": {
-    "useslot": "npm/slot.sh",
     "slot": "npm/slot.sh",
     "slot-chrome": "npm/slot.sh"
   },

@@ -2,12 +2,18 @@
 
 What changed in each version of Slot, newest first. Every version is also a [release on GitHub](https://github.com/theshajha/slot/releases).
 
+## 0.4.1 (30 December 2026)
+
+The npm package has a new name.
+
+- **Fixed:** the npm package is called `@theshajha/slot`. npm turned down the first name because another package has almost the same one. If you use Homebrew or a clone, nothing changes for you.
+
 ## 0.4.0 (30 December 2026)
 
 Install it with npm or Homebrew, and let one agent run a swarm.
 
-- **New:** `npm install -g useslot` or `brew install theshajha/tap/slot`. You no longer need to clone the repo.
-- **New:** put `useslot run --` in a project's scripts. On a Mac the jobs take turns. On Linux and GitHub Actions the command just runs.
+- **New:** `npm install -g @theshajha/slot` or `brew install theshajha/tap/slot`. You no longer need to clone the repo.
+- **New:** put `slot run --` in a project's scripts. On a Mac the jobs take turns. On Linux and GitHub Actions the command just runs.
 - **Fixed:** when one agent starts many helpers, each of them hears that the line is busy or that its job was closed. Only the first one used to hear it.
 - **Fixed:** an agent started with `slot run` no longer takes a turn itself. Its jobs used to skip the line.
 

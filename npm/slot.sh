@@ -1,5 +1,5 @@
 #!/bin/sh
-# What npm puts on the PATH as slot, useslot and slot-chrome.
+# What npm puts on the PATH as slot and slot-chrome.
 # On a Mac it starts slot.py. Anywhere else, and on a Mac without Apple's command line tools, "slot run" just runs the command.
 name=${0##*/}
 me=$0

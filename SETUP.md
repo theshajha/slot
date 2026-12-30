@@ -61,8 +61,8 @@ Tell them the number in GB for their Mac. Round it to a whole number. Explain it
 
 Show them the command first, then run it. Use the first one that fits:
 
-1. Slot is here already: update it the way it was installed, with `npm update -g useslot`, `brew upgrade slot` or `git -C ~/.slot pull`. If browsers were already set up, run `slot install` again after it.
-2. They have npm: `npm install -g useslot`
+1. Slot is here already: update it the way it was installed, with `npm update -g @theshajha/slot`, `brew upgrade slot` or `git -C ~/.slot pull`. If browsers were already set up, run `slot install` again after it.
+2. They have npm: `npm install -g @theshajha/slot`
 3. They have Homebrew: `brew install theshajha/tap/slot`
 4. Neither:
 
@@ -122,4 +122,4 @@ Keep it short:
 - the files you changed, and where the old copies are
 - that Slot tells their agent if the limit turns out too low
 - how to change it (`slot limit` with a number of GB, or `slot limit default`) and how to see it (`slot status`)
-- how to remove everything: `slot uninstall`, take out the lines you added, then `npm uninstall -g useslot` or `brew uninstall slot`. After a clone, delete `~/.slot`, `~/.local/bin/slot` and `~/.local/bin/slot-chrome`. Slot's log is in `~/.local/state/slot`
+- how to remove everything: `slot uninstall`, take out the lines you added, then `npm uninstall -g @theshajha/slot` or `brew uninstall slot`. After a clone, delete `~/.slot`, `~/.local/bin/slot` and `~/.local/bin/slot-chrome`. Slot's log is in `~/.local/state/slot`
