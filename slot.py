@@ -4,18 +4,20 @@
   slot run -- CMD...   run a command when there is room for it
   slot light           green, yellow or red: is this a good moment to start something heavy?
   slot status          who is running, who is waiting, what was closed
+  slot limit [GB]      show or set the most memory heavy jobs may use (default: half of this Mac)
   slot why             what slot closed lately, and what to do about it
   slot install         put slot in front of Playwright's browsers (safe to repeat)
   slot uninstall       put the browsers back
   slot hook            show Claude Code the light, and tell it when its browser was closed (see README)
 
 Waiting is normal. Closing is an emergency. The agent is always told which one happened.
-Settings: SLOT_GB (default: a sixth of this Mac's memory).
+
+Settings: SLOT_GB does the same as slot limit, for one command.
 """
 import ctypes, fcntl, hashlib, json, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 if sys.platform != "darwin":
     sys.exit("slot works on macOS only.")
 
@@ -51,6 +53,12 @@ def pressure():
     return sysctl("kern.memorystatus_vm_pressure_level") or NORMAL
 
 
+def spare_mb():
+    """Memory macOS could still hand out without trouble. Zero unless it reports normal memory."""
+    free = os.environ.get("SLOT_TEST_FREE") or sysctl("kern.memorystatus_level")
+    return memory_mb() * float(free) / 100 if pressure() == NORMAL else 0
+
+
 def usage(pid):
     """(real memory in MB with graphics included, start time). (0, 0) when the process is gone."""
     buf = ctypes.create_string_buffer(512)
@@ -60,17 +68,24 @@ def usage(pid):
     return size / 1048576, born
 
 
-def limit_mb():
-    try:
-        asked = float(os.environ.get("SLOT_GB") or 0)
-        if 0 < asked < 100_000:
-            return asked * 1024
-    except ValueError:
-        pass
-    return max(2048, sysctl("hw.memsize", ctypes.c_uint64) / 1048576 / 6)
+def memory_mb():
+    return sysctl("hw.memsize", ctypes.c_uint64) / 1048576
 
 
-LIMIT = limit_mb()
+def most_mb():
+    """The most that all jobs together may use. Half of this Mac, unless its owner chose another number."""
+    for read in (lambda: os.environ.get("SLOT_GB"), lambda: (STATE / "limit").read_text()):
+        try:
+            asked = float(read() or 0)
+            if 0 < asked < 100_000:
+                return asked * 1024
+        except (OSError, ValueError):
+            pass
+    return memory_mb() / 2
+
+
+# New jobs start freely up to half of the maximum, because jobs keep growing after they start.
+LIMIT = most_mb() / CEILING
 
 
 class Family:
@@ -221,7 +236,7 @@ def load_jobs():
 
 def record(job, what, why=""):
     row = {"at": time.time(), "what": what, "why": why, "waited": round((job["start"] or time.time()) - job["since"]),
-           "ran": round(time.time() - job["start"]) if job["start"] else 0,
+           "ran": round(time.time() - job["start"]) if job["start"] else 0, "spare": round(job.get("spare", 0)),
            **{k: job[k] for k in ("name", "kind", "cwd", "session", "peak", "how")}}
     try:
         log = STATE / "events.jsonl"
@@ -248,6 +263,39 @@ def events(tail=0):
     except OSError:
         pass
     return out
+
+
+def too_low():
+    """Advice when jobs keep waiting although this Mac has memory to spare, else None. Starts over when the limit changes."""
+    if os.environ.get("SLOT_GB"):
+        return None
+    try:
+        since = (STATE / "limit").stat().st_mtime
+    except OSError:
+        since = 0
+    since = max(since, time.time() - 7 * 86400)
+    lately = [e for e in events(1_000_000) if e["at"] > since]
+    wasted = sum(e.get("spare", 0) for e in lately)
+    most, top = most_mb() / 1024, memory_mb() / 1024 * 0.75
+    better = int(min(most * 4 / 3, top))
+    if wasted < 600 or better <= most or any(e["what"] == "closed" for e in lately):
+        return None
+    return ("Slot's limit may be too low. In the last week, jobs waited %d minutes while this Mac had memory to spare. "
+            "The limit is %g GB. To raise it, run: slot limit %d" % (wasted / 60, round(most, 1), better))
+
+
+def nudge():
+    """The same advice for an agent, at most once a day."""
+    mark = STATE / "nudged"
+    try:
+        if time.time() - mark.stat().st_mtime < 86400:
+            return None
+    except OSError:
+        pass
+    text = too_low()
+    if text:
+        mark.touch()
+        return text + " Ask the person you work for before you change it."
 
 
 def middle(numbers):
@@ -313,6 +361,7 @@ def identity(cmd, kind, owner):
 
 def wait_for_room(job, mine, known):
     told = time.time() - 25     # first message after 5 seconds, then every 30
+    last = time.time()
     while True:
         with Locked():
             jobs = load_jobs()
@@ -323,7 +372,14 @@ def wait_for_room(job, mine, known):
                 job.update(start=now, how=how)
             save(mine, job)
         if how:
+            text = nudge() if job.get("spare") else None
+            if text:
+                say(text)
             return True
+        # A wait is only needless when this job would have fitted and a quarter of the Mac would still be free.
+        if spare_mb() > job["want"] + memory_mb() / 4:
+            job["spare"] = job.get("spare", 0) + now - last
+        last = now
         running = [j for j in jobs if j["start"]]
         busy = ", ".join("%s (%d MB)" % (j["name"], j["mb"]) for j in running) or "a job ahead in line"
         if now - job["since"] > MAX_WAIT[job["kind"]]:
@@ -535,6 +591,9 @@ def hook():
         if relevant and colour != told["light"] and (colour == "green" or now - told["at"] > 60):
             lines.append(text)
             told.update(light=colour, at=now)
+        text = nudge() if relevant else None
+        if text:
+            lines.append(text)
         if lines:
             save(mark, {**told, "news": news[-1]["at"] if news else told["news"]})
             print(json.dumps({"hookSpecificOutput": {"hookEventName": call["hook_event_name"], "additionalContext": "\n".join(lines)}}))
@@ -546,7 +605,7 @@ def status():
     with Locked():
         jobs = load_jobs()
     running, now = [j for j in jobs if j["start"]], time.time()
-    print("%d of %d MB in use. macOS memory: %s." % (sum(j["mb"] for j in running), LIMIT, {1: "normal", 2: "warning", 4: "critical"}.get(pressure(), "unknown")))
+    print("%.1f GB in use, %.1f GB at most. macOS memory: %s." % (sum(j["mb"] for j in running) / 1024, LIMIT * CEILING / 1024, {1: "normal", 2: "warning", 4: "critical"}.get(pressure(), "unknown")))
     for j in jobs:
         print("  running %s, %d MB, %ds" % (j["name"], j["mb"], now - j["start"]) if j["start"] else "  waiting %s, %ds" % (j["name"], now - j["since"]))
     day = [e for e in events() if now - e["at"] < 86400]
@@ -554,9 +613,32 @@ def status():
     for e in [e for e in day if e["what"] == "closed"][-3:]:
         print("  closed %s %s: %s" % (time.strftime("%H:%M", time.localtime(e["at"])), e["name"], e["why"]))
     print("last 24 hours: %d finished, %d closed, %d gave up waiting" % tuple(sum(e["what"] == w for e in day) for w in ("finished", "closed", "gave up")))
+    waits = [e for e in day if e["waited"] >= 5]
+    if waits:
+        print("  %d of them waited, %d seconds each on average" % (len(waits), sum(e["waited"] for e in waits) / len(waits)))
+    text = too_low()
+    if text:
+        print(text)
 
 
 # ---- Playwright's browsers ----
+
+def set_limit(value=None):
+    if value == "default":
+        (STATE / "limit").unlink(missing_ok=True)
+    elif value:
+        try:
+            gb = float(value.lower().replace("gb", ""))
+        except ValueError:
+            gb = 0
+        if not 512 <= gb * 1024 <= memory_mb():
+            say("give a number of GB between 0.5 and %d, or: slot limit default" % (memory_mb() / 1024))
+            return 2
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / "limit").write_text("%g\n" % gb)
+    most = most_mb() / 1024
+    print("Heavy jobs may use up to %g GB of this Mac's %d GB. New ones wait in line once %g GB is in use." % (round(most, 1), memory_mb() / 1024, round(most / CEILING, 1)))
+
 
 def browsers():
     for d in sorted(CACHE.glob("chromium*")):
@@ -668,6 +750,8 @@ def main():
             return hold(cmd, "run")
     known = {"light": lambda: print(light("", os.getcwd())[1]), "status": status, "why": why, "hook": hook, "install": install, "uninstall": uninstall,
              "check": lambda: 0, "--version": lambda: print("slot " + VERSION)}
+    if a and a[0] == "limit" and len(a) < 3:
+        return set_limit(*a[1:])
     if len(a) == 1 and a[0] in known:
         try:
             return known[a[0]]()

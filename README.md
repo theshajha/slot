@@ -8,17 +8,17 @@
 | They open browsers, run tests or build | Your agents run in the cloud |
 | Your Mac slows down when they do | You have memory to spare |
 
-![How Slot works: green starts now, yellow edits first, red waits. Jobs share 4 GB on a 24 GB Mac and only an emergency closes one.](docs/how-slot-works.svg)
+![How Slot works: green starts now, yellow edits first, red waits. Jobs share up to half the Mac and only an emergency closes one.](docs/how-slot-works.svg)
 
 ## The problem
 
-Agents can't see each other. Each one opens its own browser and starts its own tests. Four agents testing one game took Chrome to 12.8 GB on my 24 GB Mac.
+Agents can't see each other. Each one opens its own browser and starts its own tests. Four agents testing one game took Chrome to 12.8 GB.
 
 ## What Slot does
 
-1. **A job that fits starts right away.** All jobs share one memory limit, a sixth of your Mac's memory (4 GB on a 24 GB Mac).
-2. **A job that doesn't fit waits.** After a minute it may start anyway, as long as the total stays under 1.5 times the limit.
-3. **Slot closes a job only in an emergency:** the total passes twice the limit, or it's over the limit and macOS says memory is critical. The largest job goes. The rest keep running.
+1. **A job that fits starts right away.** New ones start until a quarter of your Mac's memory is in use. The rest is room to grow, because jobs get bigger after they start.
+2. **A job that doesn't fit waits.** After a minute it may start anyway, as long as the total stays under three eighths.
+3. **Slot closes a job only in an emergency:** the total passes half your Mac's memory, or it's over a quarter and macOS says memory is critical. The largest job goes. The rest keep running.
 4. **The agent sees a light before it starts.** On yellow, it hears how long the wait would be, so it can edit files while the job waits in the background.
 5. **The agent is told when a job was closed.** It hears that Slot closed the job, why, and that its code did not fail. The exit code is 75, so it never looks like a failed test.
 
@@ -26,17 +26,25 @@ If Slot itself breaks, your job runs without it. When the program that opened a 
 
 ## Set it up
 
+Paste this to your coding agent. It asks you a few questions, picks a limit that fits your Mac, and shows you each change first.
+
+```text
+Set up Slot on this Mac. Read https://github.com/theshajha/slot/blob/main/SETUP.md and follow it. Ask me its questions first, and show me each change before you make it.
+```
+
+### Or do it by hand
+
 You need a Mac with Apple's command line tools (`xcode-select --install`). There is nothing else to install.
 
 ```bash
-git clone https://github.com/theshajha/slot ~/.slot
+git clone -b stable https://github.com/theshajha/slot ~/.slot
 ```
 
 ```bash
 mkdir -p ~/.local/bin && ln -s ~/.slot/slot.py ~/.local/bin/slot && ln -s ~/.slot/slot-chrome ~/.local/bin/slot-chrome
 ```
 
-If your terminal can't find `slot`, add `~/.local/bin` to your PATH. To update later, run `git -C ~/.slot pull`.
+If your terminal can't find `slot`, add `~/.local/bin` to your PATH. To update later, run `git -C ~/.slot pull`. The `stable` branch only holds released versions.
 
 Put Slot in front of the Chromium browsers Playwright downloaded:
 
@@ -85,10 +93,24 @@ With any other agent, add this to its instructions: "Run `slot light` before a b
 | `slot run -- CMD` | Runs a command when there is room |
 | `slot light` | Says green, yellow or red, and how long a new job would wait |
 | `slot status` | Shows what is running, what is waiting and how the last day went |
+| `slot limit`, `slot limit 12` | Shows or sets the most memory heavy jobs may use, in GB |
 | `slot why` | Shows what Slot closed here in the last hour, and what to do |
 | `slot install`, `slot uninstall` | Adds or removes Slot from Playwright's browsers |
 
-Set `SLOT_GB` to change the limit.
+Half is the default. `slot limit 12` sets the most to 12 GB, and `slot limit default` goes back to half. New jobs always line up at half of that number. `SLOT_GB` does the same for one command.
+
+## Who goes first
+
+First come, first served, for every agent and every kind of job. There are no priorities to set.
+
+- Slot remembers how much memory each job needed the last five times, so it knows what will fit.
+- After a minute in line, a job may go ahead of a bigger one that still doesn't fit.
+- A job bigger than the whole limit runs when nothing else does.
+- Nothing new starts while macOS says memory is critical.
+
+## If the limit is too low
+
+Slot counts the time jobs waited while your Mac had memory to spare. Past ten minutes in a week, `slot status` suggests a higher limit, and Slot tells your agent to ask you. It never changes the limit by itself.
 
 ## What it can't do
 
@@ -109,11 +131,15 @@ Set `SLOT_GB` to change the limit.
 /usr/bin/python3 tests/stress.py --runaway
 ```
 
-The stress test has six pretend agents run 30 jobs under a 1 GB limit, plus one job that grows to 3 GB. Only that one should be closed.
+The stress test has six pretend agents run 30 jobs with 2 GB to share, plus one job that grows to 3 GB. Only that one should be closed.
 
 ## Private by design
 
 Slot sends nothing anywhere. It keeps a small log of what ran in `~/.local/state/slot`, which only you can read. The log leaves out command options and values, because those can hold passwords. Delete that folder any time.
+
+## Versions
+
+[CHANGELOG.md](CHANGELOG.md) says what changed. `slot --version` says which one you have.
 
 ## Help out
 

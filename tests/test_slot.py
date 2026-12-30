@@ -70,7 +70,7 @@ class Real(unittest.TestCase):
         self.dir = Path(self.tmp.name).resolve()
         self.level = self.dir / "level"
         self.level.write_text("1")
-        self.env = {**os.environ, "SLOT_STATE": str(self.dir / "state"), "SLOT_GB": "0.3", "SLOT_WARM": "3",
+        self.env = {**os.environ, "SLOT_STATE": str(self.dir / "state"), "SLOT_GB": "0.6", "SLOT_WARM": "3",
                     "SLOT_TEST_PRESSURE": str(self.level), "SLOT_SESSION": "s1"}
         self.env.pop("SLOT_HELD", None)
         self.open = []
@@ -267,6 +267,52 @@ class Real(unittest.TestCase):
         gone.mkdir()
         p = subprocess.run(["/bin/sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh", sys.executable, SLOT, "run", "--", "echo", "ran"], cwd=gone, env=self.env, capture_output=True, text=True)
         self.assertEqual(p.stdout, "ran\n")
+
+    def test_limit_can_be_set_and_reset(self):
+        env = {"SLOT_GB": ""}
+        half = slot.memory_mb() / 2048
+        self.assertIn("up to %g GB" % round(half, 1), self.go("limit", **env).communicate()[0])
+        self.assertIn("up to 2 GB", self.go("limit", "2", **env).communicate()[0])
+        self.assertIn("2.0 GB at most", self.go("status", **env).communicate()[0])
+        for bad in ("0", "lots", "99999"):
+            p = self.go("limit", bad, **env)
+            p.communicate()
+            self.assertEqual(p.returncode, 2)
+        self.assertIn("up to 2 GB", self.go("limit", **env).communicate()[0])
+        self.assertIn("up to %g GB" % round(half, 1), self.go("limit", "default", **env).communicate()[0])
+
+    def test_says_when_the_limit_is_too_low(self):
+        state = self.dir / "state"
+        state.mkdir(mode=0o700)
+        half = slot.memory_mb() / 2048
+        row = {"at": time.time(), "what": "finished", "why": "", "waited": 700, "ran": 9, "spare": 700, "name": "x: test",
+               "kind": "run", "cwd": str(self.dir), "session": "s1", "peak": 90, "how": "room"}
+        log = state / "events.jsonl"
+        log.write_text(json.dumps(row) + "\n")
+        ask = lambda: self.go("status", SLOT_GB="").communicate()[0]
+        self.assertIn("slot limit %d" % int(half * 4 / 3), ask())
+        call = json.dumps({"session_id": "s1", "hook_event_name": "PostToolUse", "cwd": str(self.dir)})
+        tell = lambda: self.go("hook", SLOT_GB="").communicate(call)[0]
+        self.assertIn("Ask the person you work for", tell())
+        self.assertEqual(tell(), "")                                    # once a day is enough
+        log.write_text(json.dumps({**row, "spare": 0}) + "\n")
+        self.assertNotIn("too low", ask())                              # the wait was needed
+        log.write_text(json.dumps(row) + "\n" + json.dumps({**row, "what": "closed", "why": "x"}) + "\n")
+        self.assertNotIn("too low", ask())                              # a job was closed, so more is not the answer
+
+    def test_knows_a_needless_wait_from_a_needed_one(self):
+        for free, needless in (("95", True), ("5", False)):
+            for _ in range(2):                                          # the first pair teaches slot the sizes
+                jobs = [self.pretend(n + free, 200, 3, SLOT_TEST_FREE=free) for n in "ab"]
+                for p in jobs:
+                    p.communicate()
+            last = sorted(self.events("finished"), key=lambda e: e["at"])[-1]
+            self.assertGreaterEqual(last["waited"], 2)
+            self.assertEqual(last["spare"] >= 1, needless)
+
+    def test_version_is_in_the_changelog(self):
+        text = (Path(SLOT).parent / "CHANGELOG.md").read_text()
+        self.assertRegex(text, r"(?m)^## %s \(" % slot.VERSION.replace(".", r"\."))
 
     def test_nested_run_behaves_like_the_command(self):
         p = self.go("run", "--", "/no/such/thing", SLOT_HELD="1")
