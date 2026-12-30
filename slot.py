@@ -17,7 +17,7 @@ Settings: SLOT_GB does the same as slot limit, for one command.
 import ctypes, fcntl, hashlib, json, math, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 if sys.platform != "darwin":
     sys.exit("slot works on macOS only.")
 

@@ -37,7 +37,7 @@ Set up Slot on this Mac. Read https://github.com/theshajha/slot/blob/main/SETUP.
 You need a Mac with Apple's command line tools (`xcode-select --install`). Pick one way to install:
 
 ```bash
-npm install -g useslot
+npm install -g @theshajha/slot
 ```
 
 ```bash
@@ -58,7 +58,7 @@ slot install
 
 This renames each browser file and puts a small script in its place. It also adds a LaunchAgent that does the same for new versions. The browsers start a copy of Slot in `~/.local/share/slot`, so they keep working when you update or move Slot. `slot uninstall` puts everything back. Run it before you remove Slot.
 
-To update, run `npm update -g useslot`, `brew upgrade slot` or `git -C ~/.slot pull`. Coming from 0.2.0 or older, also run `slot install` once.
+To update, run `npm update -g @theshajha/slot`, `brew upgrade slot` or `git -C ~/.slot pull`. Coming from 0.2.0 or older, also run `slot install` once.
 
 Start other heavy work through Slot:
 
@@ -103,14 +103,14 @@ Start the agent itself as you always do. Slot is for the heavy jobs it starts. I
 Add Slot to the project, so everyone who runs the tests takes turns:
 
 ```bash
-npm install -D useslot
+npm install -D @theshajha/slot
 ```
 
 ```json
-"scripts": { "test": "useslot run -- vitest" }
+"scripts": { "test": "slot run -- vitest" }
 ```
 
-On Linux, in Docker and on GitHub Actions, `useslot run` just runs the command. It hasn't been tested on Windows.
+On Linux, in Docker and on GitHub Actions, `slot run` just runs the command. It hasn't been tested on Windows.
 
 ## Commands
 
