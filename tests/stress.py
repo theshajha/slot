@@ -23,7 +23,7 @@ if o.runaway:
 results, top, stop = [], 0, False
 
 with tempfile.TemporaryDirectory() as state:
-    env = {**os.environ, "SLOT_STATE": state, "SLOT_GB": "1", "SLOT_WARM": "6"}
+    env = {**os.environ, "SLOT_STATE": state, "SLOT_GB": "2", "SLOT_WARM": "6"}
     env.pop("SLOT_HELD", None)
 
     def agent(jobs):

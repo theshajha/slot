@@ -1,0 +1,35 @@
+# Pushing a tag such as v0.2.0 tests that version and publishes it with its part of CHANGELOG.md.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in slot.py
+        run: test "slot ${GITHUB_REF_NAME#v}" = "$(/usr/bin/python3 slot.py --version)"
+      - run: /usr/bin/python3 -m unittest discover -v tests
+      - run: /usr/bin/python3 tests/stress.py --runaway
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Take this version's notes from the changelog
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#v} (" 'index($0, "## ") == 1 { on = index($0, v) == 1; next } on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Slot ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Give it to everyone who installed Slot
+        run: git push origin HEAD:refs/heads/stable
