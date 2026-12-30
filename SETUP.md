@@ -28,7 +28,8 @@ These only read. Run them and keep the answers for later. If a folder isn't ther
 ```bash
 sysctl -n hw.memsize                          # memory in bytes. Divide by 1073741824 for GB
 /usr/bin/python3 --version                    # must work. If not, they need: xcode-select --install
-ls ~/.slot ~/.local/bin/slot                  # is Slot here already?
+command -v slot; ls ~/.slot ~/.local/bin/slot  # is Slot here already?
+command -v npm brew                           # ways to install it
 ls ~/Library/Caches/ms-playwright             # Playwright's browsers, if they use them
 ```
 
@@ -58,7 +59,12 @@ Tell them the number in GB for their Mac. Round it to a whole number. Explain it
 
 ## 3. Install
 
-Show them these commands first, then run them. The `stable` branch only holds released versions. If `~/.slot` already exists, run `git -C ~/.slot pull` instead of the first line, and still run the rest. If browsers were already set up, run `slot install` again after it.
+Show them the command first, then run it. Use the first one that fits:
+
+1. Slot is here already: update it the way it was installed, with `npm update -g useslot`, `brew upgrade slot` or `git -C ~/.slot pull`. If browsers were already set up, run `slot install` again after it.
+2. They have npm: `npm install -g useslot`
+3. They have Homebrew: `brew install theshajha/tap/slot`
+4. Neither:
 
 ```bash
 git clone -b stable https://github.com/theshajha/slot ~/.slot
@@ -67,7 +73,9 @@ ln -sf ~/.slot/slot.py ~/.local/bin/slot
 ln -sf ~/.slot/slot-chrome ~/.local/bin/slot-chrome
 ```
 
-Check it with `~/.local/bin/slot --version`. If plain `slot` isn't found, offer to add this line to `~/.zshrc`: `export PATH="$HOME/.local/bin:$PATH"`. If they say no, write `~/.local/bin/slot` everywhere below, also in the instructions you add.
+If npm asks for `sudo`, use Homebrew or the clone.
+
+Check it with `slot --version`. After a clone, plain `slot` may not be found. Then offer to add this line to `~/.zshrc`: `export PATH="$HOME/.local/bin:$PATH"`. If they say no, write `~/.local/bin/slot` everywhere below, also in the instructions and hooks you add.
 
 ## 4. Apply the answers
 
@@ -88,13 +96,13 @@ slot install
 ```markdown
 ## Heavy jobs take turns on this Mac
 
-- Start tests and builds through Slot: put `slot run --` in front, such as `slot run -- npm test`. Leave out quick commands and servers that keep running.
+- Start tests and builds through Slot: put `slot run --` in front, such as `slot run -- npm test`. Leave out quick commands and servers that keep running. This goes for every helper agent too, so pass it on.
 - Waiting in line is normal. Edit files meanwhile, or start the job in the background.
 - Exit code 75 means Slot stopped or didn't start the job. The code did not fail. Run `slot why`, then try again.
 - Never change `slot limit` without asking me.
 ```
 
-**Claude Code hooks.** Only if they use Claude Code and said yes to question 4. The three hooks are in `~/.slot/README.md` under "Show Claude Code the light". For every project they go in `~/.claude/settings.json`, for one project in its `.claude/settings.local.json`, which git should ignore. If an event such as `PostToolUse` already has hooks, add Slot's to that list.
+**Claude Code hooks.** Only if they use Claude Code and said yes to question 4. The three hooks are in [the README](https://raw.githubusercontent.com/theshajha/slot/stable/README.md) under "Show Claude Code the light". For every project they go in `~/.claude/settings.json`, for one project in its `.claude/settings.local.json`, which git should ignore. If an event such as `PostToolUse` already has hooks, add Slot's to that list.
 
 ## 5. Check that it works
 
@@ -114,4 +122,4 @@ Keep it short:
 - the files you changed, and where the old copies are
 - that Slot tells their agent if the limit turns out too low
 - how to change it (`slot limit` with a number of GB, or `slot limit default`) and how to see it (`slot status`)
-- how to remove everything: `slot uninstall`, take out the lines you added, then delete `~/.slot`, `~/.local/bin/slot`, `~/.local/bin/slot-chrome` and `~/.local/state/slot`
+- how to remove everything: `slot uninstall`, take out the lines you added, then `npm uninstall -g useslot` or `brew uninstall slot`. After a clone, delete `~/.slot`, `~/.local/bin/slot` and `~/.local/bin/slot-chrome`. Slot's log is in `~/.local/state/slot`

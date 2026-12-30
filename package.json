@@ -1,0 +1,35 @@
+{
+  "name": "useslot",
+  "version": "0.4.0",
+  "description": "Run more coding agents without freezing your Mac. Slot makes their browsers, tests and builds take turns.",
+  "license": "MIT",
+  "author": "Shashank Jha (https://theshajha.com)",
+  "homepage": "https://useslot.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/theshajha/slot.git"
+  },
+  "bugs": "https://github.com/theshajha/slot/issues",
+  "keywords": [
+    "claude-code",
+    "coding-agents",
+    "ai-agents",
+    "subagents",
+    "playwright",
+    "memory",
+    "queue",
+    "macos",
+    "cli"
+  ],
+  "bin": {
+    "useslot": "npm/slot.sh",
+    "slot": "npm/slot.sh",
+    "slot-chrome": "npm/slot.sh"
+  },
+  "files": [
+    "slot.py",
+    "npm/slot.sh",
+    "SETUP.md",
+    "CHANGELOG.md"
+  ]
+}

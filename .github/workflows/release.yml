@@ -33,3 +33,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Give it to everyone who installed Slot
         run: git push origin HEAD:refs/heads/stable
+  npm:
+    needs: publish
+    # npm trusts this workflow only after the first version was published by hand. Set the variable NPM_READY to true then.
+    if: vars.NPM_READY == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm publish --access public

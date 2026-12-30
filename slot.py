@@ -17,7 +17,7 @@ Settings: SLOT_GB does the same as slot limit, for one command.
 import ctypes, fcntl, hashlib, json, math, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 if sys.platform != "darwin":
     sys.exit("slot works on macOS only.")
 
@@ -36,6 +36,7 @@ HOLD = float(os.environ.get("SLOT_HOLD", 180))             # seconds after which
 MAX_WAIT = {"browser": 170, "run": 1800}                   # Playwright itself stops waiting for a browser at 180
 WARM = float(os.environ.get("SLOT_WARM", 15))              # seconds a job slot has never seen counts at a guessed size
 NORMAL, CRITICAL = 1, 4                                    # macOS memory pressure levels (2 is "warning", common in daily use)
+AGENTS = {"claude", "codex", "cursor-agent", "gemini", "opencode", "aider"}       # light themselves, but what they start is not
 TRY_AGAIN = 75      # exit code for "slot stopped this", so it never looks like a failed test
 
 libc = ctypes.CDLL("/usr/lib/libSystem.dylib")
@@ -593,14 +594,16 @@ def hook():
     try:
         call = json.load(sys.stdin)
         session = call.get("session_id", "")
-        mark = STATE / ("told-" + re.sub(r"\W", "", session)[:40])
+        # The agents of a swarm share a session, and each of them has to hear the news.
+        helper = call.get("agent_id") or ""
+        mark = STATE / ("told-" + re.sub(r"\W", "", session)[:40] + re.sub(r"\W", "", helper)[-24:])
         if not (STATE / "events.jsonl").exists():
             return
         cwd, now = call.get("cwd") or "/nowhere", time.time()
         try:
             told = json.loads(mark.read_text())
         except (OSError, ValueError):
-            told = {"news": 0, "light": "green", "at": 0}
+            told = {"news": now - 300 if helper else 0, "light": "green", "at": 0}
         news = bad_news(session, cwd, max(told["news"], now - 3600))
         lines = [advice(e) for e in news[-5:]]
         colour, text, relevant = light(session, cwd)
@@ -789,7 +792,9 @@ def main():
     a = sys.argv[1:]
     refresh()
     if Path(sys.argv[0]).name == "slot-chrome":     # a link to this file, for tools that ask for the path of a browser
-        a = ["browser", CHROME, *a]
+        a = ["chrome", *a]
+    if a[:1] == ["chrome"]:
+        a = ["browser", CHROME, *a[1:]]
     if a[:1] == ["browser"] and len(a) > 1:
         cmd = a[1:]
         # Quick questions such as --version need no turn.
@@ -799,7 +804,8 @@ def main():
     if a[:1] == ["run"] and len(a) > 1:
         cmd = a[2:] if a[1] == "--" else a[1:]
         if cmd:
-            if os.environ.get("SLOT_HELD"):
+            # An agent gets no turn of its own. If it did, everything it starts would count as that one turn and skip the line.
+            if os.environ.get("SLOT_HELD") or Path(cmd[0]).name in AGENTS:
                 return become(cmd)
             return hold(cmd, "run")
     known = {"light": lambda: print(light("", os.getcwd())[1]), "status": status, "why": why, "hook": hook, "install": install, "uninstall": uninstall,
