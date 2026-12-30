@@ -233,6 +233,23 @@ class Real(unittest.TestCase):
         self.assertIn("slot closed", self.go("why").communicate()[0])
         self.assertEqual(self.go("hook").communicate("not json"), ("", ""))
 
+    def test_every_agent_of_a_swarm_hears_the_news(self):
+        self.pretend("big", 800, 9).communicate()
+
+        def hook(agent):
+            call = {"session_id": "s1", "agent_id": agent, "cwd": str(self.dir), "hook_event_name": "PostToolUse"}
+            return self.go("hook").communicate(json.dumps(call))[0]
+        for agent in ("agent-a", "agent-b"):
+            self.assertIn("slot closed", hook(agent))
+            self.assertEqual(hook(agent), "")
+
+    def test_an_agent_takes_no_turn_but_its_jobs_do(self):
+        agent = self.dir / "claude"
+        agent.write_text('#!/bin/sh\n"%s" "%s" run -- /bin/echo "held:$SLOT_HELD"\n' % (sys.executable, SLOT))
+        agent.chmod(0o755)
+        self.assertEqual(self.go("run", "--", agent, "-p", "hi").communicate()[0], "held:\n")
+        self.assertEqual([e["name"].split()[1] for e in self.events("finished")], ["echo"])
+
     def test_browser_on_a_port_may_outlive_its_owner(self):
         fake = self.dir / "browser.sh"
         fake.write_text("#!/bin/sh\nexec sleep 5\n")
@@ -327,6 +344,35 @@ class Real(unittest.TestCase):
     def test_version_is_in_the_changelog(self):
         text = (Path(SLOT).parent / "CHANGELOG.md").read_text()
         self.assertRegex(text, r"(?m)^## %s \(" % slot.VERSION.replace(".", r"\."))
+
+    def test_npm_package(self):
+        root, sh = HERE.parent, str(HERE.parent / "npm/slot.sh")
+        package = json.loads((root / "package.json").read_text())
+        self.assertEqual(package["version"], slot.VERSION)
+        bin = self.dir / "node_modules/.bin"
+        bin.mkdir(parents=True)
+        for name in package["bin"]:
+            (bin / name).symlink_to(os.path.relpath(sh, bin))           # the way npm links it
+
+        def go(name, *cmd, **env):
+            return subprocess.run([str(bin / name), *cmd], env={**self.env, **env}, capture_output=True, text=True)
+        self.assertEqual(go("useslot", "--version").stdout, "slot %s\n" % slot.VERSION)
+        p = go("slot", "run", "--", "/bin/sh", "-c", "echo $SLOT_HELD; exit 7")
+        self.assertEqual((p.stdout, p.returncode), ("1\n", 7))
+        for tool, says in (("uname", "echo Linux"), ("xcode-select", "exit 2")):     # another system, or no command line tools
+            fake = self.dir / tool
+            fake.write_text("#!/bin/sh\n%s\n" % says)
+            fake.chmod(0o755)
+        plain = self.dir / "plain.sh"
+        for text in (Path(sh).read_text(), Path(sh).read_text().replace("/usr/bin/xcode-select", str(self.dir / "xcode-select"))):
+            plain.write_text(text)
+            env = {**self.env, "PATH": str(self.dir) + ":/usr/bin:/bin"} if "/usr/bin/xcode-select" in text else self.env
+            ask = lambda *a: subprocess.run(["/bin/sh", str(plain), *a], env=env, input="{}", capture_output=True, text=True)
+            p = ask("run", "--", "/bin/sh", "-c", 'echo "$0 $1 held:$SLOT_HELD"; exit 7', "a b", "c")
+            self.assertEqual((p.stdout, p.returncode), ("a b c held:\n", 7))
+            self.assertEqual(ask("run", "echo", "x").stdout, "x\n")
+            self.assertEqual((ask("hook").stdout, ask("hook").stderr), ("", ""))
+            self.assertIn("just runs the command", ask("status").stderr)
 
     def test_nested_run_behaves_like_the_command(self):
         p = self.go("run", "--", "/no/such/thing", SLOT_HELD="1")

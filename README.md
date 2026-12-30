@@ -34,17 +34,21 @@ Set up Slot on this Mac. Read https://github.com/theshajha/slot/blob/main/SETUP.
 
 ### Or do it by hand
 
-You need a Mac with Apple's command line tools (`xcode-select --install`). There is nothing else to install.
+You need a Mac with Apple's command line tools (`xcode-select --install`). Pick one way to install:
 
 ```bash
-git clone -b stable https://github.com/theshajha/slot ~/.slot
+npm install -g useslot
 ```
 
 ```bash
-mkdir -p ~/.local/bin && ln -s ~/.slot/slot.py ~/.local/bin/slot && ln -s ~/.slot/slot-chrome ~/.local/bin/slot-chrome
+brew install theshajha/tap/slot
 ```
 
-If your terminal can't find `slot`, add `~/.local/bin` to your PATH. To update later, run `git -C ~/.slot pull`. Coming from 0.2.0 or older, also run `slot install` once. The `stable` branch only holds released versions.
+Without either, clone the repo. The `stable` branch only holds released versions.
+
+```bash
+git clone -b stable https://github.com/theshajha/slot ~/.slot && mkdir -p ~/.local/bin && ln -s ~/.slot/slot.py ~/.local/bin/slot && ln -s ~/.slot/slot-chrome ~/.local/bin/slot-chrome
+```
 
 Put Slot in front of the Chromium browsers Playwright downloaded:
 
@@ -52,7 +56,9 @@ Put Slot in front of the Chromium browsers Playwright downloaded:
 slot install
 ```
 
-This renames each browser file and puts a small script in its place. It also adds a LaunchAgent that does the same for new versions. The browsers start a copy of Slot in `~/.local/share/slot`, so they keep working when you update or move Slot. `slot uninstall` puts everything back.
+This renames each browser file and puts a small script in its place. It also adds a LaunchAgent that does the same for new versions. The browsers start a copy of Slot in `~/.local/share/slot`, so they keep working when you update or move Slot. `slot uninstall` puts everything back. Run it before you remove Slot.
+
+To update, run `npm update -g useslot`, `brew upgrade slot` or `git -C ~/.slot pull`. Coming from 0.2.0 or older, also run `slot install` once.
 
 Start other heavy work through Slot:
 
@@ -68,13 +74,13 @@ Add this to `~/.claude/settings.json`. Claude sees the light when it changes, an
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/slot hook" }] }
+      { "hooks": [{ "type": "command", "command": "slot hook" }] }
     ],
     "PostToolUse": [
-      { "matcher": "Bash|Edit|Write|mcp__playwright__.*", "hooks": [{ "type": "command", "command": "~/.local/bin/slot hook" }] }
+      { "matcher": "Bash|Edit|Write|mcp__playwright__.*", "hooks": [{ "type": "command", "command": "slot hook" }] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "Bash|Edit|Write|mcp__playwright__.*", "hooks": [{ "type": "command", "command": "~/.local/bin/slot hook" }] }
+      { "matcher": "Bash|Edit|Write|mcp__playwright__.*", "hooks": [{ "type": "command", "command": "slot hook" }] }
     ]
   }
 }
@@ -85,6 +91,26 @@ It stays quiet in folders that never use Slot, and says nothing while the light 
 I gave the same small job to eight Claude runs while the Mac was busy: run a test, fix three typos. The four that saw the light had the typos fixed in 7 seconds or less. The four that didn't took 53 to 56, because they sat waiting for the test. The whole job took about as long either way.
 
 With any other agent, add this to its instructions: "Run `slot light` before a browser, test or build. If one stops for no clear reason, run `slot why`."
+
+## One agent with many helpers
+
+A swarm works the same way as several agents. Each helper starts its own browser, tests and builds, and all of them share one line. With the hooks above, every Claude Code helper hears when the light changes or a job was closed.
+
+Start the agent itself as you always do. Slot is for the heavy jobs it starts. If you do type `slot run -- claude`, Slot gives the agent no turn of its own, so its jobs still line up one by one.
+
+## In a project
+
+Add Slot to the project, so everyone who runs the tests takes turns:
+
+```bash
+npm install -D useslot
+```
+
+```json
+"scripts": { "test": "useslot run -- vitest" }
+```
+
+On Linux, in Docker and on GitHub Actions, `useslot run` just runs the command. It hasn't been tested on Windows.
 
 ## Commands
 
@@ -117,7 +143,7 @@ Slot counts the time jobs waited while your Mac had memory to spare. Past ten mi
 
 - It works on macOS only.
 - It covers Chromium. Playwright's Firefox and WebKit start without it.
-- It sees only what starts through it. Your own Chrome and your editor don't count. For a tool that asks for a browser path, give it `~/.local/bin/slot-chrome`.
+- It sees only what starts through it. Your own Chrome and your editor don't count. For a tool that asks for a browser path, give it the path that `command -v slot-chrome` prints.
 - It checks memory about once a second. A job that grows by gigabytes in that second will pass the ceiling before Slot closes it.
 - The wait is a guess from how long each job took before. A job it has never seen counts as a minute.
 - If a browser finds no room for almost three minutes, or a command for 30, Slot gives up and tells the agent to try later.

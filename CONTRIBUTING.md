@@ -36,14 +36,14 @@ Add a line to [CHANGELOG.md](CHANGELOG.md) if people will notice your change. Wr
 
 ## Release a version
 
-1. In one pull request, set `VERSION` in `slot.py` and give the changelog a heading like `## 0.3.0 (15 January 2027)`. A test fails if they differ.
+1. In one pull request, set `VERSION` in `slot.py` and `version` in `package.json`, and give the changelog a heading like `## 0.3.0 (15 January 2027)`. A test fails if they differ.
 2. Merge it, then push the tag:
 
    ```bash
    git tag v0.3.0 && git push origin v0.3.0
    ```
 
-3. GitHub runs the tests on that tag and publishes the release with the notes from the changelog. Then it moves the `stable` branch to that version, which is what people install.
+3. GitHub runs the tests on that tag and publishes the release with the notes from the changelog. Then it moves the `stable` branch to that version, which is what people get when they clone. npm gets the new version in the same run, and the [Homebrew tap](https://github.com/theshajha/homebrew-tap) picks it up within six hours.
 
 The middle number goes up for new features and changed defaults. The last one goes up for fixes.
 
@@ -62,5 +62,6 @@ The middle number goes up for new features and changed defaults. The last one go
 | `slot.py` | Everything. `may_start`, `emergency` and `forecast` make the decisions and have no side effects, so start there |
 | `SETUP.md` | What a coding agent follows to set Slot up for someone. Change it when a command or a setting changes |
 | `slot-chrome` | A link to `slot.py`. Under this name it starts your normal Chrome through Slot |
+| `package.json`, `npm/slot.sh` | The npm package. The script starts `slot.py` on a Mac and just runs the command elsewhere |
 | `tests/test_slot.py` | Tests for the decisions, then for real processes |
 | `tests/stress.py` | Pretend agents fighting over 1 GB |
