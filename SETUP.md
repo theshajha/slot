@@ -52,13 +52,13 @@ Tell them the number in GB for their Mac. Round it to a whole number. Explain it
 
 **2. Which commands are heavy here?** Show the test and build commands you found. Default: all of them. Leave out quick ones such as formatting, and leave out servers that keep running, because they would hold their place in line all day.
 
-**3. Do your agents open browsers with Playwright?** Default: yes if you found its folder in step 1. Tell them what `slot install` changes: it renames each Playwright browser file, puts a small script in its place, and adds a LaunchAgent (`~/Library/LaunchAgents/slot.watch.plist`) that does the same for new browser versions. `slot uninstall` undoes all of it.
+**3. Do your agents open browsers with Playwright?** Default: yes if you found its folder in step 1. Tell them what `slot install` changes: it renames each Playwright browser file, puts a small script in its place, keeps a copy of Slot in `~/.local/share/slot` for those scripts, and adds a LaunchAgent (`~/Library/LaunchAgents/slot.watch.plist`) that does the same for new browser versions. `slot uninstall` undoes all of it.
 
 **4. May I tell your agents about Slot?** Default: yes. That adds a few lines to their instructions, and for Claude Code also three hooks. Ask if it should be for every project or only this one. Default: every project.
 
 ## 3. Install
 
-Show them these commands first, then run them. The `stable` branch only holds released versions. If `~/.slot` already exists, run `git -C ~/.slot pull` instead of the first line, and still run the rest.
+Show them these commands first, then run them. The `stable` branch only holds released versions. If `~/.slot` already exists, run `git -C ~/.slot pull` instead of the first line, and still run the rest. If browsers were already set up, run `slot install` again after it.
 
 ```bash
 git clone -b stable https://github.com/theshajha/slot ~/.slot

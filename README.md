@@ -44,7 +44,7 @@ git clone -b stable https://github.com/theshajha/slot ~/.slot
 mkdir -p ~/.local/bin && ln -s ~/.slot/slot.py ~/.local/bin/slot && ln -s ~/.slot/slot-chrome ~/.local/bin/slot-chrome
 ```
 
-If your terminal can't find `slot`, add `~/.local/bin` to your PATH. To update later, run `git -C ~/.slot pull`. The `stable` branch only holds released versions.
+If your terminal can't find `slot`, add `~/.local/bin` to your PATH. To update later, run `git -C ~/.slot pull`. Coming from 0.2.0 or older, also run `slot install` once. The `stable` branch only holds released versions.
 
 Put Slot in front of the Chromium browsers Playwright downloaded:
 
@@ -52,7 +52,7 @@ Put Slot in front of the Chromium browsers Playwright downloaded:
 slot install
 ```
 
-This renames each browser file and puts a small script in its place. It also adds a LaunchAgent that does the same for new versions. `slot uninstall` puts everything back.
+This renames each browser file and puts a small script in its place. It also adds a LaunchAgent that does the same for new versions. The browsers start a copy of Slot in `~/.local/share/slot`, so they keep working when you update or move Slot. `slot uninstall` puts everything back.
 
 Start other heavy work through Slot:
 
@@ -104,8 +104,9 @@ Half is the default. `slot limit 12` sets the most to 12 GB, and `slot limit def
 First come, first served, for every agent and every kind of job. There are no priorities to set.
 
 - Slot remembers how much memory each job needed the last five times, so it knows what will fit.
-- After a minute in line, a job may go ahead of a bigger one that still doesn't fit.
-- A job bigger than the whole limit runs when nothing else does.
+- That memory stays reserved until the job ends, because slow jobs reach their full size late.
+- After a minute in line, a job may go ahead of a bigger one that still doesn't fit. Once the bigger one has waited three minutes, nobody passes it.
+- A job bigger than the limit for new jobs runs when nothing else does. If it alone needs more than all jobs may share, Slot closes it and names the limit that would fit.
 - Nothing new starts while macOS says memory is critical.
 
 ## If the limit is too low

@@ -62,6 +62,19 @@ class Decisions(unittest.TestCase):
         endless = job(2, mb=900, start=100, lasts=5000)
         self.assertEqual(slot.forecast(400, [endless], 1000, 1000), 61)      # the stretch, after a minute
         self.assertEqual(slot.forecast(900, [endless], 1000, 1000), 600)
+        overdue = job(2, mb=900, start=800, lasts=20)       # 200 seconds in, so expect 200 more
+        self.assertEqual(slot.forecast(900, [overdue], 1000, 1000), 200)
+
+    def test_a_learned_size_stays_reserved_until_the_job_ends(self):
+        slow = job(2, mb=100, want=800, start=900, sure=True)
+        self.assertIsNone(self.start(job(1, want=400, start=0, since=999), [slow]))
+        self.assertEqual(self.start(job(1, want=400, start=0, since=999), [{**slow, "sure": False}]), "room")
+
+    def test_nobody_passes_a_job_that_waited_too_long(self):
+        small, busy = job(1, want=100, start=0, since=900), job(3, mb=600)
+        self.assertEqual(self.start(small, [job(2, want=900, start=0, since=890), busy]), "stretch")
+        self.assertIsNone(self.start(small, [job(2, want=900, start=0, since=810), busy]))
+        self.assertEqual(self.start(job(2, want=900, start=0, since=810), [small]), "room")
 
 
 class Real(unittest.TestCase):
@@ -70,7 +83,8 @@ class Real(unittest.TestCase):
         self.dir = Path(self.tmp.name).resolve()
         self.level = self.dir / "level"
         self.level.write_text("1")
-        self.env = {**os.environ, "SLOT_STATE": str(self.dir / "state"), "SLOT_GB": "0.6", "SLOT_WARM": "3",
+        self.kept = self.dir / "kept/slot.py"
+        self.env = {**os.environ, "SLOT_STATE": str(self.dir / "state"), "SLOT_KEPT": str(self.kept), "SLOT_GB": "0.6", "SLOT_WARM": "3",
                     "SLOT_TEST_PRESSURE": str(self.level), "SLOT_SESSION": "s1"}
         self.env.pop("SLOT_HELD", None)
         self.open = []
@@ -347,20 +361,94 @@ class Real(unittest.TestCase):
         [p.communicate() for p in both]
         self.assertEqual(real.read_bytes(), body)
         good = browser.read_text()
-        browser.write_text(good.replace(SLOT, "/old/place/slot.py"))    # the repo moved
+        self.assertIn(str(self.kept), good)
+        browser.write_text(good.replace(str(self.kept), "/old/place/slot.py"))    # wrapped by an older slot
         self.assertIn("repaired", self.go("install", **env).communicate()[0])
         self.assertEqual(browser.read_text(), good)
         real.write_text("#!/bin/sh\necho real $1\n")                    # a stand-in we can run
         real.chmod(0o755)
         self.assertEqual(subprocess.run([str(browser), "--version"], env=self.env, capture_output=True, text=True).stdout, "real --version\n")
-        browser.write_text(good.replace(SLOT, "/old/place/slot.py"))
+        browser.write_text(good.replace(str(self.kept), "/old/place/slot.py"))
         self.assertEqual(subprocess.run([str(browser), "x"], env=self.env, capture_output=True, text=True).stdout, "real x\n")
         real.write_bytes(body)
         browser.unlink()                                                # stopped halfway by an older version
         self.go("uninstall", **env).communicate()
         self.assertEqual(browser.read_bytes(), body)
         self.assertFalse(real.exists())
+        self.assertFalse(self.kept.parent.exists())
         self.assertFalse(list(self.dir.rglob("oops")))
+
+    def test_browsers_keep_slot_through_a_package_update(self):
+        browser = self.dir / "cache/chromium-1/chrome-mac/chrome-headless-shell"
+        browser.parent.mkdir(parents=True)
+        (self.dir / "cache/chromium-1/INSTALLATION_COMPLETE").write_text("")
+        browser.write_text("#!/bin/sh\necho real\n")
+        env = {**self.env, "SLOT_CACHE": str(self.dir / "cache"), "SLOT_NO_WATCH": "1"}
+        source, link = Path(SLOT).read_text(), self.dir / "bin/slot"
+        link.parent.mkdir()
+
+        def package(version):                                           # the way Homebrew does it: a folder per version and a link
+            for old in self.dir.glob("cellar/*/slot.py"):
+                old.unlink()
+            new = self.dir / "cellar" / version / "slot.py"
+            new.parent.mkdir(parents=True, exist_ok=True)
+            new.write_text(source.replace('VERSION = "%s"' % slot.VERSION, 'VERSION = "%s"' % version))
+            new.chmod(0o755)
+            link.unlink(missing_ok=True)
+            link.symlink_to("../cellar/%s/slot.py" % version)
+            return subprocess.run([str(link), "install" if version == "1.9.0" else "--version"], env=env, capture_output=True, text=True).stdout
+        # A script counts as someone else's browser, so make it look like a real one while it is wrapped.
+        body = browser.read_bytes()
+        browser.write_bytes(b"\xcf\xfa\xed\xfe")
+        self.assertIn("wrapped", package("1.9.0"))
+        real = browser.with_name(browser.name + ".real")
+        real.write_bytes(body)
+        real.chmod(0o755)
+        for version, kept in (("1.10.0", "1.10.0"), ("1.2.0", "1.10.0")):       # newer renews the copy, older leaves it
+            package(version)
+            self.assertIn('VERSION = "%s"' % kept, self.kept.read_text())
+            p = subprocess.run([str(browser), "--remote-debugging-port=0"], env=env, capture_output=True, text=True)
+            self.assertEqual(p.stdout, "real\n")
+        self.assertEqual(len(self.events("finished")), 2)               # both went through slot
+
+    def test_slot_chrome_works_through_a_relative_link(self):
+        fake = self.dir / "chrome.sh"
+        fake.write_text('#!/bin/sh\necho "chrome $1"\n')
+        fake.chmod(0o755)
+        (self.dir / "lib").mkdir()
+        (self.dir / "bin").mkdir()
+        copy = self.dir / "lib/slot.py"
+        copy.write_text(Path(SLOT).read_text().replace(slot.CHROME, str(fake)))
+        copy.chmod(0o755)
+        (self.dir / "bin/slot-chrome").symlink_to("../lib/slot.py")
+        out = subprocess.run([str(self.dir / "bin/slot-chrome"), "--version"], env=self.env, capture_output=True, text=True).stdout
+        self.assertEqual(out, "chrome --version\n")
+        self.assertEqual((HERE.parent / "slot-chrome").resolve(), Path(SLOT))
+
+    def test_memory_counts_the_whole_family(self):
+        p = subprocess.Popen(["/bin/sh", "-c", "(sleep 30 & sleep 30 & wait) & /bin/sh -c 'sleep 30 & wait' & wait"])
+        family = slot.Family(p.pid)
+        try:
+            self.assertTrue(self.until(lambda: family.measure() and len(family.seen) == 6, 5), len(family.seen))
+        finally:
+            family.close(grace=0.2)
+            p.wait()
+
+    def test_a_job_too_big_for_the_maximum_gets_useful_advice(self):
+        big = self.pretend("big", 800, 9)
+        err = big.communicate()[1]
+        self.assertEqual(big.returncode, 75)
+        self.assertIn("run: slot limit 1", err)
+        self.assertNotIn("Run it again.", err)
+        self.assertIn("slot limit 1", self.go("why").communicate()[0])
+        again = self.pretend("big", 20, 0).communicate()                # warned before it starts, and still allowed to try
+        self.assertIn("last time", again[1])
+        self.assertEqual(again[0], "done\n")
+
+    def test_light_is_not_green_when_the_limit_is_full(self):
+        self.pretend("a", 330, 30)                                      # over the limit of 307 MB, and longer than expected
+        self.assertTrue(self.until(lambda: any(j["mb"] > 320 for j in self.running())))
+        self.assertIn("YELLOW", self.go("light").communicate()[0])
 
     def test_light_is_shown_only_when_it_changes(self):
         def hook(session="s1", cwd=str(self.dir)):

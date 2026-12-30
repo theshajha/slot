@@ -14,24 +14,27 @@ Waiting is normal. Closing is an emergency. The agent is always told which one h
 
 Settings: SLOT_GB does the same as slot limit, for one command.
 """
-import ctypes, fcntl, hashlib, json, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
+import ctypes, fcntl, hashlib, json, math, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 if sys.platform != "darwin":
     sys.exit("slot works on macOS only.")
 
 HOME = Path.home()
 STATE = Path(os.environ.get("SLOT_STATE", HOME / ".local/state/slot"))
 CACHE = Path(os.environ.get("SLOT_CACHE", HOME / "Library/Caches/ms-playwright"))
+KEPT = Path(os.environ.get("SLOT_KEPT", HOME / ".local/share/slot/slot.py"))      # the copy that browsers start, wherever slot was installed from
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 MARK = "made by slot:"
 AGENT = "slot.watch" + (".custom" if "SLOT_CACHE" in os.environ else "")
 
 STRETCH = 1.5       # a job that has waited long enough may start up to this many times the limit
 CEILING = 2.0       # above this many times the limit, the largest job is closed
 PATIENCE = float(os.environ.get("SLOT_PATIENCE", 60))      # seconds a job waits before it may use the stretch
+HOLD = float(os.environ.get("SLOT_HOLD", 180))             # seconds after which nobody may pass the first job in line
 MAX_WAIT = {"browser": 170, "run": 1800}                   # Playwright itself stops waiting for a browser at 180
-WARM = float(os.environ.get("SLOT_WARM", 15))              # seconds a new job counts at its expected size
+WARM = float(os.environ.get("SLOT_WARM", 15))              # seconds a job slot has never seen counts at a guessed size
 NORMAL, CRITICAL = 1, 4                                    # macOS memory pressure levels (2 is "warning", common in daily use)
 TRY_AGAIN = 75      # exit code for "slot stopped this", so it never looks like a failed test
 
@@ -88,6 +91,9 @@ def most_mb():
 LIMIT = most_mb() / CEILING
 
 
+KIDS = (ctypes.c_int * 4096)()
+
+
 class Family:
     """A process and everything it started, including children that were later handed to another parent."""
 
@@ -95,11 +101,6 @@ class Family:
         self.root, self.seen = pid, {pid: usage(pid)[1]}
 
     def measure(self):
-        rows = subprocess.run(["/bin/ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout.splitlines()
-        kids = {}
-        for row in rows:
-            pid, parent = map(int, row.split())
-            kids.setdefault(parent, []).append(pid)
         total, queue, live = 0.0, list(self.seen), {}
         while queue:
             pid = queue.pop()
@@ -110,7 +111,7 @@ class Family:
                 continue
             live[pid] = born
             total += size
-            queue += kids.get(pid, [])
+            queue += KIDS[:max(0, libc.proc_listchildpids(pid, KIDS, ctypes.sizeof(KIDS)))]
         self.seen = live
         return total
 
@@ -134,13 +135,16 @@ class Family:
 # ---- the two decisions, kept free of side effects so they are easy to test ----
 
 def cost(job, now):
-    return max(job["mb"], job["want"]) if now - job["start"] < WARM else job["mb"]
+    """What a running job counts for. A size slot has learned stays reserved until the job ends, because slow jobs reach it late."""
+    return max(job["mb"], job["want"]) if job.get("sure") or now - job["start"] < WARM else job["mb"]
 
 
 def may_start(job, jobs, now, limit, level):
     """None to keep waiting, else "room" or "stretch"."""
     running = [j for j in jobs if j["start"] and j["pid"] != job["pid"]]
-    ahead = any(not j["start"] and j["since"] < job["since"] and j["pid"] != job["pid"] for j in jobs)
+    ahead = [now - j["since"] for j in jobs if not j["start"] and j["since"] < job["since"] and j["pid"] != job["pid"]]
+    if ahead and max(ahead) > HOLD:
+        return None             # someone has waited too long already, so the room that comes free is theirs
     patient = now - job["since"] > PATIENCE
     after = sum(cost(j, now) for j in running) + job["want"]
     if level >= CRITICAL:
@@ -169,19 +173,18 @@ def emergency(jobs, limit, level):
 
 def forecast(want, jobs, now, limit):
     """Seconds until a new job of this size could start, if everything takes as long as it usually does."""
-    running = [[j["start"] + max(j.get("lasts") or 60, now - j["start"] + 5), cost(j, now)] for j in jobs if j["start"]]
-    line = [(j["since"], j["want"], j.get("lasts") or 60) for j in jobs if not j["start"]] + [(now, want, 0)]
-    for wait in range(600):
-        t = now + wait
-        running = [r for r in running if r[0] > t]
-        for since, size, lasts in list(line):
-            after = sum(r[1] for r in running) + size
-            first = line[0][0] == since
-            if (first and (not running or after <= limit)) or (t - since > PATIENCE and after <= limit * STRETCH):
-                line.remove((since, size, lasts))
-                running.append([t + lasts, size])
-                if not lasts and since == now:
-                    return wait
+    me = {"pid": -1, "since": now, "start": 0, "want": want, "mb": 0}
+    line = [{**j, "mb": cost(j, now) if j["start"] else 0} for j in jobs] + [me]
+    for j in line:
+        usual, took = j.get("lasts") or 60, now - j["start"]
+        j["ends"] = j["start"] + usual if took < usual else now + took      # overdue: expect as long again
+    for t in range(600):
+        line = [j for j in line if not j["start"] or j["ends"] > now + t]
+        for j in line:
+            if not j["start"] and may_start(j, line, now + t, limit, NORMAL):
+                if j is me:
+                    return t
+                j.update(start=now + t, mb=j["want"], ends=now + t + (j.get("lasts") or 60))
     return 600
 
 
@@ -237,7 +240,7 @@ def load_jobs():
 def record(job, what, why=""):
     row = {"at": time.time(), "what": what, "why": why, "waited": round((job["start"] or time.time()) - job["since"]),
            "ran": round(time.time() - job["start"]) if job["start"] else 0, "spare": round(job.get("spare", 0)),
-           **{k: job[k] for k in ("name", "kind", "cwd", "session", "peak", "how")}}
+           **{k: job[k] for k in ("name", "kind", "cwd", "session", "peak", "how", "max")}}
     try:
         log = STATE / "events.jsonl"
         if log.exists() and log.stat().st_size > 4_000_000:
@@ -303,12 +306,13 @@ def middle(numbers):
 
 
 def expected(known):
-    """(MB, seconds) this job usually takes: the middle of its last five runs, so one odd run does not set it."""
+    """(MB to keep free, seconds, real MB) this job usually takes: the middle of its last five runs, so one odd run does not set it."""
     try:
         k = json.loads(known.read_text())
-        return min(middle(k["runs"]), LIMIT), middle(k["secs"]) if k.get("secs") else None
+        size = middle(k["runs"])
+        return min(size, LIMIT), middle(k["secs"]) if k.get("secs") else None, size
     except (OSError, ValueError, KeyError, IndexError, TypeError):
-        return LIMIT * 0.375, None
+        return LIMIT * 0.375, None, 0
 
 
 def learn(known, job, closed):
@@ -331,9 +335,18 @@ def say(text):
         pass
 
 
+def more_room(peak):
+    gb = math.ceil(peak * 1.25 / 1024)
+    ask = "If it really needs that much, ask the person you work for to run: slot limit %d. If not" % gb if gb <= memory_mb() / 1024 * 0.75 else "This Mac has no more to give"
+    return ask + ", make it use less memory, for example with fewer workers."
+
+
 def advice(e):
     if e["what"] == "gave up":
         return "slot did not start %s: %s. Your code did not fail. Try again in a few minutes." % (e["name"], e["why"])
+    if e["peak"] > e.get("max", math.inf):
+        return ("slot closed %s to protect this Mac. It used %.1f GB, and all heavy jobs together may use %.1f GB. Your code did not fail, "
+                "but the same thing will happen if you run it again. %s" % (e["name"], e["peak"] / 1024, e["max"] / 1024, more_room(e["peak"])))
     return ("slot closed %s to protect this Mac: %s. This job was the largest (%d MB). Your code did not fail. "
             "Run it again. If it is closed twice, make it use less memory or ask the person you work for."
             % (e["name"], e["why"], e["peak"]))
@@ -366,7 +379,8 @@ def wait_for_room(job, mine, known):
         with Locked():
             jobs = load_jobs()
             now = time.time()
-            job["want"], job["lasts"] = expected(known)     # another copy may have finished and shown its size
+            job["want"], job["lasts"], real = expected(known)     # another copy may have finished and shown its size
+            job["sure"] = real > 0
             how = may_start(job, jobs, now, LIMIT, pressure())
             if how:
                 job.update(start=now, how=how)
@@ -375,6 +389,9 @@ def wait_for_room(job, mine, known):
             text = nudge() if job.get("spare") else None
             if text:
                 say(text)
+            if real > LIMIT * CEILING:
+                say("this job used %.1f GB last time, and all heavy jobs together may use %.1f GB, so slot will probably have to close it. %s"
+                    % (real / 1024, LIMIT * CEILING / 1024, more_room(real)))
             return True
         # A wait is only needless when this job would have fitted and a quarter of the Mac would still be free.
         if spare_mb() > job["want"] + memory_mb() / 4:
@@ -388,7 +405,7 @@ def wait_for_room(job, mine, known):
         if now - told > 30:
             told = now
             say("waiting for memory behind %s. This is normal, nothing has failed." % busy)
-        time.sleep(0.25)
+        time.sleep(1)
 
 
 def watch(job, mine, family, child, owner, limited):
@@ -435,7 +452,7 @@ def hold(cmd, kind):
         cwd = "/"
     job = {"pid": me, "born": usage(me)[1], "name": "%s: %s" % (plain([cwd]), plain(cmd if kind == "run" else [what])),
            "kind": kind, "cwd": cwd, "piped": kind == "browser" and "--remote-debugging-pipe" in cmd, "session": os.environ.get("SLOT_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
-           "since": now, "start": 0, "want": LIMIT * 0.375, "mb": 0, "peak": 0, "how": "", "lasts": None}
+           "since": now, "start": 0, "want": LIMIT * 0.375, "mb": 0, "peak": 0, "how": "", "lasts": None, "max": round(LIMIT * CEILING)}
     mine = STATE / "jobs" / ("%d.json" % me)
     known = STATE / ("known-" + hashlib.sha1("\0".join((kind, cwd, what)).encode(errors="surrogateescape")).hexdigest()[:12] + ".json")
     family = None
@@ -555,9 +572,9 @@ def light(session, cwd):
                                                               sum(cost(j, now) for j in running) / 1024, LIMIT / 1024)
     if pressure() >= CRITICAL:
         found = "red", "Slot light: RED. This Mac is almost out of memory, so a new browser, test or build has to wait. Reading and editing are fine."
-    elif wait >= 15:
+    elif wait:
         found = "yellow", ("Slot light: YELLOW. %s. A browser, test or build started now would wait about %d seconds. "
-                           "Doing the reading and editing first, or starting it in the background, avoids that wait." % (busy, round(wait, -1)))
+                           "Doing the reading and editing first, or starting it in the background, avoids that wait." % (busy, max(10, round(wait, -1))))
     else:
         found = "green", "Slot light: GREEN. There is room for a browser, test or build."
     return (*found, bool(mine))
@@ -685,9 +702,38 @@ class Installing:
         self.f.close()
 
 
+def keep():
+    """Copy this file to the one place that browsers start, so updating or moving slot never leaves them without it."""
+    here = Path(__file__).resolve()
+    if KEPT.exists() and here.samefile(KEPT):
+        return
+    KEPT.parent.mkdir(parents=True, exist_ok=True)
+    new = KEPT.with_name("slot.new%d" % os.getpid())
+    new.write_bytes(here.read_bytes())
+    new.chmod(0o755)
+    new.replace(KEPT)
+
+
+def number(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def refresh():
+    """After an update, the first use of the new slot also renews the copy. An older slot never replaces a newer one."""
+    try:
+        with open(KEPT, encoding="utf-8") as f:
+            found = re.search(r'^VERSION = "(.+)"', f.read(4000), re.M)
+        if not found or number(VERSION) > number(found[1]):
+            keep()
+    except (OSError, ValueError):
+        pass        # not installed for browsers, or not ours to fix now
+
+
 def install():
-    here, end, watching = Path(__file__).resolve(), time.time() + 900, bool(os.environ.get("SLOT_WATCHING"))
-    me = shlex.quote(str(here))
+    end, watching = time.time() + 900, bool(os.environ.get("SLOT_WATCHING"))
+    with Installing():
+        keep()
+    me = shlex.quote(str(KEPT))
     text = ('#!/bin/sh\n# %s runs the real browser when there is room, or right away if slot is missing or broken. Undo: slot uninstall\n'
             '/usr/bin/python3 %s check >/dev/null 2>&1 || exec "$0.real" "$@"\nexec /usr/bin/python3 %s browser "$0.real" "$@"\n' % (MARK, me, me))
     while True:
@@ -707,8 +753,8 @@ def install():
         return
     # A LaunchAgent repeats this when Playwright downloads a new browser.
     plist = HOME / "Library/LaunchAgents" / (AGENT + ".plist")
-    want = {"Label": AGENT, "ProgramArguments": ["/usr/bin/python3", str(here), "install"], "WatchPaths": [str(CACHE)],
-            "EnvironmentVariables": {"SLOT_WATCHING": "1", **{k: v for k, v in os.environ.items() if k in ("SLOT_CACHE", "SLOT_STATE")}},
+    want = {"Label": AGENT, "ProgramArguments": ["/usr/bin/python3", str(KEPT), "install"], "WatchPaths": [str(CACHE)],
+            "EnvironmentVariables": {"SLOT_WATCHING": "1", **{k: v for k, v in os.environ.items() if k in ("SLOT_CACHE", "SLOT_STATE", "SLOT_KEPT")}},
             "StandardOutPath": str(STATE / "install.log"), "StandardErrorPath": str(STATE / "install.log")}
     service = "gui/%d/%s" % (os.getuid(), AGENT)
     loaded = subprocess.run(["launchctl", "print", service], capture_output=True).returncode == 0
@@ -732,10 +778,18 @@ def uninstall():
             if real.exists() and (not p.exists() or MARK in head(p)):
                 real.replace(p)
                 print("put back ", p)
+        KEPT.unlink(missing_ok=True)
+        try:
+            KEPT.parent.rmdir()
+        except OSError:
+            pass
 
 
 def main():
     a = sys.argv[1:]
+    refresh()
+    if Path(sys.argv[0]).name == "slot-chrome":     # a link to this file, for tools that ask for the path of a browser
+        a = ["browser", CHROME, *a]
     if a[:1] == ["browser"] and len(a) > 1:
         cmd = a[1:]
         # Quick questions such as --version need no turn.

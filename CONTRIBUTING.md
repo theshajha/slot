@@ -12,7 +12,7 @@ Found a security problem? Use [private reporting](https://github.com/theshajha/s
 
 1. For anything bigger than a fix, open an issue first so we agree on it before you write it.
 2. Fork the repo and make a branch.
-3. Run the tests. They take about 80 seconds and need no installs:
+3. Run the tests. They take about two minutes and need no installs:
 
    ```bash
    /usr/bin/python3 -m unittest discover tests
@@ -29,7 +29,7 @@ Found a security problem? Use [private reporting](https://github.com/theshajha/s
 You can try your copy without touching the Slot you use every day. Give it its own folder and a small limit:
 
 ```bash
-SLOT_STATE=/tmp/slot-dev SLOT_GB=1 ./slot.py run -- npm test
+SLOT_STATE=/tmp/slot-dev SLOT_KEPT=/tmp/slot-dev/slot.py SLOT_GB=1 ./slot.py run -- npm test
 ```
 
 Add a line to [CHANGELOG.md](CHANGELOG.md) if people will notice your change. Write what it does for them.
@@ -61,6 +61,6 @@ The middle number goes up for new features and changed defaults. The last one go
 |---|---|
 | `slot.py` | Everything. `may_start`, `emergency` and `forecast` make the decisions and have no side effects, so start there |
 | `SETUP.md` | What a coding agent follows to set Slot up for someone. Change it when a command or a setting changes |
-| `slot-chrome` | Starts your normal Chrome through Slot |
+| `slot-chrome` | A link to `slot.py`. Under this name it starts your normal Chrome through Slot |
 | `tests/test_slot.py` | Tests for the decisions, then for real processes |
 | `tests/stress.py` | Pretend agents fighting over 1 GB |
