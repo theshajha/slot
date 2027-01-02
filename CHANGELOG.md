@@ -2,7 +2,7 @@
 
 What changed in each version of Slot, newest first. Every version is also a [release on GitHub](https://github.com/theshajha/slot/releases).
 
-## Not released yet
+## 0.5.0 (2 January 2027)
 
 See which job is making your Mac hot.
 

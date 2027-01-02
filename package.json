@@ -1,6 +1,6 @@
 {
   "name": "@theshajha/slot",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Run more coding agents without freezing your Mac. Slot makes their browsers, tests and builds take turns.",
   "license": "MIT",
   "author": "Shashank Jha (https://theshajha.com)",
