@@ -17,7 +17,7 @@ Settings: SLOT_GB does the same as slot limit, for one command. SLOT_NOTIFY=0 tu
 import ctypes, fcntl, hashlib, json, math, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
 from pathlib import Path
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 if sys.platform != "darwin":
     sys.exit("slot works on macOS only.")
 
@@ -365,6 +365,10 @@ def span(secs):
     return "%ds" % secs if secs < 120 else "%d min" % (secs / 60)
 
 
+def share(cores):
+    return "%s of %d cores" % (max(1, round(cores)) if cores >= 0.5 else "under 1", CORES)
+
+
 def hot_news(job):
     return "%s has kept about %d of this Mac's %d cores busy for the last %s, so the Mac may get hot and loud." % (job["name"], round(job["busy"]), CORES, span(HOT))
 
@@ -697,7 +701,7 @@ def status():
     print("%.1f GB in use, %.1f GB at most. macOS memory: %s." % (sum(j["mb"] for j in running) / 1024, LIMIT * CEILING / 1024, {1: "normal", 2: "warning", 4: "critical"}.get(pressure(), "unknown")))
     for j in jobs:
         if j["start"]:
-            cores = "" if "cores" not in j else "%s of %d cores, " % (round(j["cores"]) if j["cores"] >= 1 else "under 1", CORES)
+            cores = "" if "cores" not in j else share(j["cores"]) + ", "
             print("  running %s, %s%d MB, %s" % (j["name"], cores, j["mb"], span(now - j["start"])))
         else:
             print("  waiting %s, %s" % (j["name"], span(now - j["since"])))
