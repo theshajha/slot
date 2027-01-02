@@ -121,5 +121,6 @@ Keep it short:
 - the limit in GB, and when new jobs start to wait
 - the files you changed, and where the old copies are
 - that Slot tells their agent if the limit turns out too low
+- that they get a Mac notification when one job keeps more than half the cores busy for five minutes
 - how to change it (`slot limit` with a number of GB, or `slot limit default`) and how to see it (`slot status`)
 - how to remove everything: `slot uninstall`, take out the lines you added, then `npm uninstall -g @theshajha/slot` or `brew uninstall slot`. After a clone, delete `~/.slot`, `~/.local/bin/slot` and `~/.local/bin/slot-chrome`. Slot's log is in `~/.local/state/slot`

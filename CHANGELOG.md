@@ -2,6 +2,13 @@
 
 What changed in each version of Slot, newest first. Every version is also a [release on GitHub](https://github.com/theshajha/slot/releases).
 
+## Not released yet
+
+See which job is making your Mac hot.
+
+- **New:** `slot status` shows how many cores each job uses, next to its memory and time.
+- **New:** when one job keeps more than half the cores busy for five minutes, you get a Mac notification and its agent is told. Slot doesn't slow or stop the job. `SLOT_NOTIFY=0` turns the notification off.
+
 ## 0.4.1 (30 December 2026)
 
 The npm package has a new name.

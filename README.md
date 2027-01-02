@@ -22,6 +22,8 @@ Agents can't see each other. Each one opens its own browser and starts its own t
 4. **The agent sees a light before it starts.** On yellow, it hears how long the wait would be, so it can edit files while the job waits in the background.
 5. **The agent is told when a job was closed.** It hears that Slot closed the job, why, and that its code did not fail. The exit code is 75, so it never looks like a failed test.
 
+6. **You hear about a job that heats up your Mac.** When one job keeps more than half the cores busy for five minutes, you get a Mac notification and its agent is told. Slot doesn't slow or stop it.
+
 If Slot itself breaks, your job runs without it. When the program that opened a Playwright browser is gone, Slot tidies the leftover browser away.
 
 ## Set it up
@@ -118,7 +120,7 @@ On Linux, in Docker and on GitHub Actions, `slot run` just runs the command. It 
 |---|---|
 | `slot run -- CMD` | Runs a command when there is room |
 | `slot light` | Says green, yellow or red, and how long a new job would wait |
-| `slot status` | Shows what is running, what is waiting and how the last day went |
+| `slot status` | Shows what is running, how many cores and how much memory each job uses, what is waiting and how the last day went |
 | `slot limit`, `slot limit 12` | Shows or sets the most memory heavy jobs may use, in GB |
 | `slot why` | Shows what Slot closed here in the last hour, and what to do |
 | `slot install`, `slot uninstall` | Adds or removes Slot from Playwright's browsers |
@@ -135,6 +137,12 @@ First come, first served, for every agent and every kind of job. There are no pr
 - A job bigger than the limit for new jobs runs when nothing else does. If it alone needs more than all jobs may share, Slot closes it and names the limit that would fit.
 - Nothing new starts while macOS says memory is critical.
 
+## If your Mac gets hot
+
+Run `slot status`. It shows how many cores each job uses and for how long, such as `13 of 14 cores, 1604 MB, 25 min`. To cool things down, give that job fewer threads or workers.
+
+Slot tells you once for each job. To turn off the Mac notification, set `SLOT_NOTIFY=0` where your agent starts. The agent still hears about it.
+
 ## If the limit is too low
 
 Slot counts the time jobs waited while your Mac had memory to spare. Past ten minutes in a week, `slot status` suggests a higher limit, and Slot tells your agent to ask you. It never changes the limit by itself.
@@ -142,6 +150,8 @@ Slot counts the time jobs waited while your Mac had memory to spare. Past ten mi
 ## What it can't do
 
 - It works on macOS only.
+- It limits memory, not the processor. It names a job that keeps most cores busy, but it doesn't hold that job back, and the light stays green.
+- It looks at one job at a time. Several jobs that share the cores between them can heat up your Mac without a notification.
 - It covers Chromium. Playwright's Firefox and WebKit start without it.
 - It sees only what starts through it. Your own Chrome and your editor don't count. For a tool that asks for a browser path, give it the path that `command -v slot-chrome` prints.
 - It checks memory about once a second. A job that grows by gigabytes in that second will pass the ceiling before Slot closes it.

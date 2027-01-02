@@ -12,7 +12,7 @@
 
 Waiting is normal. Closing is an emergency. The agent is always told which one happened.
 
-Settings: SLOT_GB does the same as slot limit, for one command.
+Settings: SLOT_GB does the same as slot limit, for one command. SLOT_NOTIFY=0 turns off the Mac notification about a job that keeps most cores busy.
 """
 import ctypes, fcntl, hashlib, json, math, os, plistlib, re, shlex, signal, struct, subprocess, sys, time
 from pathlib import Path
@@ -35,6 +35,7 @@ PATIENCE = float(os.environ.get("SLOT_PATIENCE", 60))      # seconds a job waits
 HOLD = float(os.environ.get("SLOT_HOLD", 180))             # seconds after which nobody may pass the first job in line
 MAX_WAIT = {"browser": 170, "run": 1800}                   # Playwright itself stops waiting for a browser at 180
 WARM = float(os.environ.get("SLOT_WARM", 15))              # seconds a job slot has never seen counts at a guessed size
+HOT = float(os.environ.get("SLOT_HOT", 300))                # seconds a job may keep more than half the cores busy before slot says so
 NORMAL, CRITICAL = 1, 4                                    # macOS memory pressure levels (2 is "warning", common in daily use)
 AGENTS = {"claude", "codex", "cursor-agent", "gemini", "opencode", "aider"}       # light themselves, but what they start is not
 TRY_AGAIN = 75      # exit code for "slot stopped this", so it never looks like a failed test
@@ -63,13 +64,27 @@ def spare_mb():
     return memory_mb() * float(free) / 100 if pressure() == NORMAL else 0
 
 
-def usage(pid):
-    """(real memory in MB with graphics included, start time). (0, 0) when the process is gone."""
+def tick():
+    """Seconds in one unit of the processor time macOS reports. It differs between Intel and Apple chips."""
+    base = (ctypes.c_uint32 * 2)()
+    return base[0] / base[1] / 1e9 if libc.mach_timebase_info(base) == 0 and base[1] else 1e-9
+
+
+TICK, CORES = tick(), os.cpu_count() or 1
+
+
+def look(pid):
+    """(memory in MB, start time, processor seconds). The seconds include children that have ended, so a build's short programs count."""
     buf = ctypes.create_string_buffer(512)
     if libc.proc_pid_rusage(pid, 4, buf) != 0:
-        return 0, 0
+        return 0, 0, 0
     size, born = struct.unpack_from("<QQ", buf, 72)
-    return size / 1048576, born
+    return size / 1048576, born, (sum(struct.unpack_from("<QQ", buf, 16)) + sum(struct.unpack_from("<QQ", buf, 96))) * TICK
+
+
+def usage(pid):
+    """(real memory in MB with graphics included, start time). (0, 0) when the process is gone."""
+    return look(pid)[:2]
 
 
 def memory_mb():
@@ -99,21 +114,22 @@ class Family:
     """A process and everything it started, including children that were later handed to another parent."""
 
     def __init__(self, pid):
-        self.root, self.seen = pid, {pid: usage(pid)[1]}
+        self.root, self.seen, self.cpu = pid, {pid: usage(pid)[1]}, 0.0
 
     def measure(self):
-        total, queue, live = 0.0, list(self.seen), {}
+        total, cpu, queue, live = 0.0, 0.0, list(self.seen), {}
         while queue:
             pid = queue.pop()
             if pid in live:
                 continue
-            size, born = usage(pid)
+            size, born, secs = look(pid)
             if not born or self.seen.get(pid, born) != born:
                 continue
             live[pid] = born
             total += size
+            cpu += secs
             queue += KIDS[:max(0, libc.proc_listchildpids(pid, KIDS, ctypes.sizeof(KIDS)))]
-        self.seen = live
+        self.seen, self.cpu = live, cpu
         return total
 
     def send(self, sig):
@@ -170,6 +186,15 @@ def emergency(jobs, limit, level):
     else:
         return None
     return max(running, key=lambda j: (j["mb"], j["pid"])), why
+
+
+def heat(looks):
+    """(cores in use now, average since the first look, whether that is long and busy enough to mention).
+    A look is (time, processor seconds so far). The average decides, so a short pause between two frames changes nothing."""
+    def rate(a, b):
+        return min(CORES, max(0.0, (b[1] - a[1]) / (b[0] - a[0]))) if b[0] > a[0] else 0.0
+    now, average = rate(*looks[-2:]), rate(looks[0], looks[-1])
+    return now, average, looks[-1][0] - looks[0][0] >= HOT and average > CORES / 2
 
 
 def forecast(want, jobs, now, limit):
@@ -336,6 +361,30 @@ def say(text):
         pass
 
 
+def span(secs):
+    return "%ds" % secs if secs < 120 else "%d min" % (secs / 60)
+
+
+def hot_news(job):
+    return "%s has kept about %d of this Mac's %d cores busy for the last %s, so the Mac may get hot and loud." % (job["name"], round(job["busy"]), CORES, span(HOT))
+
+
+HOT_ADVICE = (" Nothing is wrong, and the job keeps running. Tell the person you work for. If the heat bothers them, "
+              "offer to run it with fewer threads or workers. Don't stop it without asking.")
+
+
+def notify(title, text):
+    """A Mac notification, because the agent may be busy or may not pass the news on. It never holds up the job."""
+    if os.environ.get("SLOT_NOTIFY") == "0":
+        return
+    tool = os.environ.get("SLOT_TEST_NOTIFY") or "/usr/bin/osascript"
+    try:
+        subprocess.Popen([tool, "-e", "on run a", "-e", "display notification (item 2 of a) with title (item 1 of a)", "-e", "end run", title, text],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
 def more_room(peak):
     gb = math.ceil(peak * 1.25 / 1024)
     ask = "If it really needs that much, ask the person you work for to run: slot limit %d. If not" % gb if gb <= memory_mb() / 1024 * 0.75 else "This Mac has no more to give"
@@ -411,7 +460,7 @@ def wait_for_room(job, mine, known):
 
 def watch(job, mine, family, child, owner, limited):
     """Returns the reason when slot has to close the job, else None once it ends by itself."""
-    strikes, next_look = 0, 0
+    strikes, next_look, looks, told = 0, 0, [(time.time(), 0.0)], False
     while True:
         try:
             child.wait(0.25)
@@ -427,6 +476,16 @@ def watch(job, mine, family, child, owner, limited):
         try:
             job["mb"] = round(family.measure())
             job["peak"] = max(job["peak"], job["mb"])
+            now = time.time()
+            if now - looks[-1][0] >= min(5, HOT / 4):
+                looks.append((now, family.cpu))
+                while looks[1][0] <= now - HOT:
+                    looks.pop(0)
+                job["cores"], job["busy"], job["hot"] = heat(looks)
+                if job["hot"] and not told:
+                    told = True
+                    say(hot_news(job) + HOT_ADVICE)
+                    notify("Slot: a job is working this Mac hard", hot_news(job))
             level = pressure()
             with Locked():
                 save(mine, job)
@@ -548,13 +607,16 @@ def become(cmd):
 
 # ---- telling the agent ----
 
+def belongs(e, session, cwd):
+    return e["session"] == session if session and e["session"] else (e["cwd"] + "/").startswith(cwd.rstrip("/") + "/")
+
+
 def bad_news(session, cwd, since):
     out = []
     for e in events(200_000):
         if e.get("what") not in ("closed", "gave up") or e["at"] <= since:
             continue
-        ours = e["session"] == session if session and e["session"] else (e["cwd"] + "/").startswith(cwd.rstrip("/") + "/")
-        if ours:
+        if belongs(e, session, cwd):
             out.append(e)
     return out
 
@@ -590,7 +652,7 @@ def why():
 
 
 def hook():
-    """Claude Code runs this after a prompt or a tool call. It speaks when a job was closed or the light changed, else stays silent."""
+    """Claude Code runs this after a prompt or a tool call. It speaks when a job was closed, a job keeps most cores busy or the light changed, else stays silent."""
     try:
         call = json.load(sys.stdin)
         session = call.get("session_id", "")
@@ -611,6 +673,13 @@ def hook():
         if relevant and colour != told["light"] and (colour == "green" or now - told["at"] > 60):
             lines.append(text)
             told.update(light=colour, at=now)
+        # Once for each job, and only to the main agent, so a swarm does not tell the person ten times.
+        if not helper:
+            with Locked():
+                hot = {str(j["born"]): j for j in load_jobs() if j.get("hot") and belongs(j, session, cwd)}
+            heard = told.get("hot", [])
+            lines += [hot_news(j) + HOT_ADVICE for born, j in hot.items() if born not in heard]
+            told["hot"] = (heard + [born for born in hot if born not in heard])[-20:]
         text = nudge() if relevant else None
         if text:
             lines.append(text)
@@ -627,7 +696,14 @@ def status():
     running, now = [j for j in jobs if j["start"]], time.time()
     print("%.1f GB in use, %.1f GB at most. macOS memory: %s." % (sum(j["mb"] for j in running) / 1024, LIMIT * CEILING / 1024, {1: "normal", 2: "warning", 4: "critical"}.get(pressure(), "unknown")))
     for j in jobs:
-        print("  running %s, %d MB, %ds" % (j["name"], j["mb"], now - j["start"]) if j["start"] else "  waiting %s, %ds" % (j["name"], now - j["since"]))
+        if j["start"]:
+            cores = "" if "cores" not in j else "%s of %d cores, " % (round(j["cores"]) if j["cores"] >= 1 else "under 1", CORES)
+            print("  running %s, %s%d MB, %s" % (j["name"], cores, j["mb"], span(now - j["start"])))
+        else:
+            print("  waiting %s, %s" % (j["name"], span(now - j["since"])))
+    for j in running:
+        if j.get("hot"):
+            print(hot_news(j) + " Fewer threads or workers would keep it cooler.")
     day = [e for e in events() if now - e["at"] < 86400]
     print(light("", os.getcwd())[1])
     for e in [e for e in day if e["what"] == "closed"][-3:]:

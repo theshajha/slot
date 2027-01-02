@@ -77,6 +77,19 @@ class Decisions(unittest.TestCase):
         self.assertEqual(self.start(job(2, want=900, start=0, since=810), [small]), "room")
 
 
+    def test_heat_needs_time_and_most_of_the_cores(self):
+        def ask(*looks):
+            return slot.heat([(t, t * share * slot.CORES) for t, share in looks])
+        self.assertTrue(ask((0, 0), (slot.HOT - 5, 1), (slot.HOT, 0.9))[2])
+        self.assertFalse(ask((0, 0), (slot.HOT - 1, 1))[2])             # a short burst does no harm
+        self.assertFalse(ask((0, 0), (slot.HOT, 0.4))[2])
+        half, whole = slot.HOT / 2, slot.CORES * slot.HOT
+        now, average, hot = slot.heat([(0, 0), (half, whole * 0.5), (half + 5, whole * 0.5), (slot.HOT, whole * 0.9)])
+        self.assertTrue(hot)                                            # a pause in the middle does not reset it
+        self.assertEqual(slot.heat([(0, 0), (5, 50), (10, 20)])[0], 0)  # a program that ended took its seconds with it
+        self.assertLessEqual(slot.heat([(0, 0), (1, 1e6)])[0], slot.CORES)
+
+
 class Real(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -85,7 +98,7 @@ class Real(unittest.TestCase):
         self.level.write_text("1")
         self.kept = self.dir / "kept/slot.py"
         self.env = {**os.environ, "SLOT_STATE": str(self.dir / "state"), "SLOT_KEPT": str(self.kept), "SLOT_GB": "0.6", "SLOT_WARM": "3",
-                    "SLOT_TEST_PRESSURE": str(self.level), "SLOT_SESSION": "s1"}
+                    "SLOT_TEST_PRESSURE": str(self.level), "SLOT_SESSION": "s1", "SLOT_NOTIFY": "0"}
         self.env.pop("SLOT_HELD", None)
         self.open = []
 
@@ -495,6 +508,54 @@ class Real(unittest.TestCase):
         self.pretend("a", 330, 30)                                      # over the limit of 307 MB, and longer than expected
         self.assertTrue(self.until(lambda: any(j["mb"] > 320 for j in self.running())))
         self.assertIn("YELLOW", self.go("light").communicate()[0])
+
+    def spin(self, count, secs, **env):
+        """A command that keeps some cores busy, in children of its own."""
+        code = "import subprocess,sys;[p.wait() for p in [subprocess.Popen([sys.executable,'-c','import time;e=time.time()+%s\\nwhile time.time()<e: pass']) for _ in range(%d)]]" % (secs, count)
+        return self.go("run", "--", sys.executable, "-c", code, **env)
+
+    def test_processor_time_is_right_and_keeps_children_that_ended(self):
+        code = "import subprocess,sys,time\nfor _ in range(4): subprocess.run([sys.executable,'-c','import time\\nwhile time.process_time()<0.5: pass'])\nprint('x',flush=True);time.sleep(20)"
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+        try:
+            p.stdout.readline()
+            family = slot.Family(p.pid)
+            family.measure()
+            self.assertGreater(family.cpu, 1.9)
+            self.assertLess(family.cpu, 4)
+        finally:
+            p.kill()
+            p.communicate()
+
+    def test_a_long_busy_job_is_named_once_to_each(self):
+        seen = self.dir / "seen"
+        fake = self.dir / "notify.sh"
+        fake.write_text('#!/bin/sh\nfor a; do :; done; echo "$a" >> "%s"\n' % seen)
+        fake.chmod(0o755)
+        p = self.spin(slot.CORES, 14, SLOT_HOT="4", SLOT_NOTIFY="", SLOT_TEST_NOTIFY=str(fake))
+        self.assertTrue(self.until(lambda: any(j.get("hot") for j in self.running()), 12))
+
+        def hook(session, **more):
+            call = {"session_id": session, "cwd": "/elsewhere", "hook_event_name": "PostToolUse", **more}
+            return self.go("hook", SLOT_HOT="4").communicate(json.dumps(call))[0]
+        (self.dir / "state/events.jsonl").touch()
+        self.assertEqual(hook("someone-else"), "")
+        self.assertEqual(hook("s1", agent_id="helper"), "")
+        self.assertIn("cores busy", hook("s1"))
+        self.assertEqual(hook("s1"), "")
+        out = self.go("status", SLOT_HOT="4").communicate()[0]
+        self.assertRegex(out, r"running .+, \d+ of %d cores, \d+ MB, \d+s" % slot.CORES)
+        self.assertIn("hot and loud", out)
+        err = p.communicate()[1]
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(err.count("cores busy"), 1)
+        self.assertEqual(len(seen.read_text().splitlines()), 1)
+
+    def test_a_calm_job_is_left_in_peace(self):
+        p = self.spin(1, 7, SLOT_HOT="3")
+        self.assertTrue(self.until(lambda: any("cores" in j for j in self.running())))
+        self.assertNotIn("hot and loud", self.go("status").communicate()[0])
+        self.assertNotIn("cores busy", p.communicate()[1])
 
     def test_light_is_shown_only_when_it_changes(self):
         def hook(session="s1", cwd=str(self.dir)):
